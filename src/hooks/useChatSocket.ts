@@ -15,16 +15,15 @@ import {
 import type { ChatMessage } from "@/lib/types";
 import { useChatStore } from "@/store/chatStore";
 
-export function useChatSocket(username: string) {
-
+export function useChatSocket(username: string, roomId: string) {
   const clientRef = useRef<Client | null>(null);
+  const joinedRef = useRef(false);
 
   const setStatus = useChatStore((s) => s.setStatus);
   const addMessage = useChatStore((s) => s.addMessage);
   const logout = useChatStore((s) => s.logout);
 
   useEffect(() => {
-
     const token = Cookies.get(TOKEN_COOKIE);
 
     if (!token) {
@@ -33,45 +32,38 @@ export function useChatSocket(username: string) {
     }
 
     let active = true;
+    joinedRef.current = false;
 
     setStatus("connecting");
 
     const client = new Client({
-
-      // SockJS connection
       webSocketFactory: () => new SockJS(WS_URL),
-
       reconnectDelay: 4000,
-
       heartbeatIncoming: 10000,
       heartbeatOutgoing: 10000,
 
-      beforeConnect: (c) => {
-
+      beforeConnect: (currentClient) => {
         const currentToken = Cookies.get(TOKEN_COOKIE);
 
         if (!currentToken) {
           active = false;
-          void c.deactivate();
           logout();
+          void currentClient.deactivate();
           return;
         }
 
-        c.connectHeaders = {
+        currentClient.connectHeaders = {
           Authorization: `Bearer ${currentToken}`,
         };
       },
 
       onConnect: () => {
-
         if (!active) return;
-
-        console.log("WebSocket connected");
 
         setStatus("connected");
 
         client.subscribe(
-          DESTINATIONS.topic,
+          DESTINATIONS.topic(roomId),
           (frame) => {
             try {
               const message = JSON.parse(frame.body) as ChatMessage;
@@ -85,15 +77,16 @@ export function useChatSocket(username: string) {
         client.publish({
           destination: DESTINATIONS.addUser,
           body: JSON.stringify({
-            sender: username,
+            roomId,
             type: "JOIN",
           } satisfies ChatMessage),
         });
+
+        joinedRef.current = true;
       },
 
-      onWebSocketClose: (event) => {
-
-        console.log("WebSocket closed:", event.code, event.reason);
+      onWebSocketClose: () => {
+        joinedRef.current = false;
 
         if (active) {
           setStatus("reconnecting");
@@ -105,62 +98,72 @@ export function useChatSocket(username: string) {
       },
 
       onStompError: (frame) => {
-
-        if (!active) return;
-
         console.error("STOMP error:", frame.headers);
         console.error("STOMP details:", frame.body);
 
-        active = false;
-
-        setStatus("error");
-
-        Cookies.remove(TOKEN_COOKIE);
-
-        void client.deactivate();
-
-        logout();
+        if (active) {
+          setStatus("error");
+        }
       },
     });
 
     clientRef.current = client;
-
     client.activate();
 
     return () => {
-
       active = false;
-
+      joinedRef.current = false;
       clientRef.current = null;
-
       void client.deactivate();
     };
-
-  }, [username, setStatus, addMessage, logout]);
+  }, [username, roomId, setStatus, addMessage, logout]);
 
   const sendMessage = useCallback(
-    (content: string) => {
-
+    (content: string): boolean => {
       const client = clientRef.current;
 
-      if (!client?.connected) {
-        console.warn("WebSocket is not connected");
+      if (!client?.connected || !content.trim()) {
         return false;
       }
 
       client.publish({
         destination: DESTINATIONS.send,
         body: JSON.stringify({
-          sender: username,
-          content,
+          content: content.trim(),
+          roomId,
           type: "CHAT",
         } satisfies ChatMessage),
       });
 
       return true;
     },
-    [username],
+    [roomId]
   );
 
-  return { sendMessage };
+  const leaveRoom = useCallback((): boolean => {
+    const client = clientRef.current;
+
+    if (!client?.connected || !joinedRef.current) {
+      return false;
+    }
+
+    client.publish({
+      destination: DESTINATIONS.leave,
+      body: JSON.stringify({
+        roomId,
+        type: "LEAVE",
+      } satisfies ChatMessage),
+    });
+
+    joinedRef.current = false;
+
+    console.log("Leave message sent:", roomId);
+
+    return true;
+  }, [roomId]);
+
+  return {
+    sendMessage,
+    leaveRoom,
+  };
 }

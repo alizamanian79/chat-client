@@ -2,11 +2,14 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
+
 import {
     errorMessage,
     loginRequest,
     registerRequest,
 } from "@/lib/auth";
+
 import { useChatStore } from "@/store/chatStore";
 
 type Mode = "login" | "register";
@@ -18,7 +21,8 @@ function validate(
     mode: Mode,
     name: string,
     username: string,
-    password: string
+    password: string,
+    roomId: string
 ): string {
     if (mode === "register") {
         if (!name.trim()) {
@@ -45,16 +49,27 @@ function validate(
         return "رمز عبور نمی‌تواند خالی باشد";
     }
 
+    if (!roomId.trim()) {
+        return "شناسه اتاق نمی‌تواند خالی باشد";
+    }
+
+    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(roomId.trim())) {
+        return "شناسه اتاق فقط می‌تواند شامل حروف انگلیسی، اعداد، خط تیره و زیرخط باشد";
+    }
+
     return "";
 }
 
 export default function LoginForm() {
+    const router = useRouter();
     const login = useChatStore((state) => state.login);
 
     const [mode, setMode] = useState<Mode>("login");
+
     const [name, setName] = useState("");
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
+    const [roomId, setRoomId] = useState("");
 
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
@@ -66,12 +81,14 @@ export default function LoginForm() {
 
         const cleanName = name.trim();
         const cleanUsername = username.trim();
+        const cleanRoomId = roomId.trim();
 
         const validationError = validate(
             mode,
             cleanName,
             cleanUsername,
-            password
+            password,
+            cleanRoomId
         );
 
         if (validationError) {
@@ -83,7 +100,6 @@ export default function LoginForm() {
         setLoading(true);
 
         try {
-            // Register
             if (mode === "register") {
                 await registerRequest({
                     name: cleanName,
@@ -94,16 +110,15 @@ export default function LoginForm() {
                 });
             }
 
-            // Login
             const sub = await loginRequest({
                 username: cleanUsername,
                 password,
                 refreshToken: false,
             });
 
-            // Update authentication state
             login(sub);
 
+            router.replace(`/chat/${encodeURIComponent(cleanRoomId)}`);
         } catch (err: unknown) {
             setError(errorMessage(err));
         } finally {
@@ -126,25 +141,17 @@ export default function LoginForm() {
                 noValidate
                 className="w-full max-w-sm rounded-3xl bg-white p-7 shadow-[0_20px_50px_-24px_rgba(16,48,47,.35)] sm:p-9"
             >
-                {/* Logo */}
                 <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl bg-teal text-xl text-white">
                     ✦
                 </div>
 
-                {/* Title */}
                 <h1 className="text-2xl font-bold">
-                    {mode === "login"
-                        ? "ورود به گفتگو"
-                        : "ساخت حساب"}
+                    {mode === "login" ? "ورود به گفتگو" : "ساخت حساب"}
                 </h1>
 
-                {/* Name */}
                 {mode === "register" && (
                     <>
-                        <label
-                            htmlFor="name"
-                            className="mt-6 block text-sm font-medium"
-                        >
+                        <label htmlFor="name" className="mt-6 block text-sm font-medium">
                             نام
                         </label>
 
@@ -162,11 +169,7 @@ export default function LoginForm() {
                     </>
                 )}
 
-                {/* Username */}
-                <label
-                    htmlFor="username"
-                    className="mt-5 block text-sm font-medium"
-                >
+                <label htmlFor="username" className="mt-5 block text-sm font-medium">
                     نام کاربری
                 </label>
 
@@ -178,16 +181,11 @@ export default function LoginForm() {
                     maxLength={30}
                     dir="auto"
                     autoComplete="username"
-                    autoFocus
                     disabled={loading}
                     className={field}
                 />
 
-                {/* Password */}
-                <label
-                    htmlFor="password"
-                    className="mt-5 block text-sm font-medium"
-                >
+                <label htmlFor="password" className="mt-5 block text-sm font-medium">
                     رمز عبور
                 </label>
 
@@ -206,17 +204,33 @@ export default function LoginForm() {
                     className={field}
                 />
 
-                {/* Error */}
+                <label htmlFor="roomId" className="mt-5 block text-sm font-medium">
+                    شناسه اتاق گفتگو
+                </label>
+
+                <input
+                    id="roomId"
+                    type="text"
+                    value={roomId}
+                    onChange={(e) => setRoomId(e.target.value)}
+                    placeholder="مثلاً java-room"
+                    maxLength={100}
+                    dir="ltr"
+                    autoComplete="off"
+                    disabled={loading}
+                    className={field}
+                />
+
+                <p className="mt-2 text-xs text-ink/50">
+                    اگر اتاق وجود نداشته باشد، به‌صورت خودکار ساخته می‌شود.
+                </p>
+
                 {error && (
-                    <p
-                        role="alert"
-                        className="mt-4 text-sm text-red-700"
-                    >
+                    <p role="alert" className="mt-4 text-sm text-red-700">
                         {error}
                     </p>
                 )}
 
-                {/* Submit */}
                 <button
                     type="submit"
                     disabled={loading}
@@ -229,7 +243,6 @@ export default function LoginForm() {
                             : "ثبت‌نام و ورود"}
                 </button>
 
-                {/* Switch Mode */}
                 <button
                     type="button"
                     onClick={switchMode}
